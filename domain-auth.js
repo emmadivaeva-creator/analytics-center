@@ -7,7 +7,8 @@
     'getMailRegistryUi', 'getMailRegistryRecentUi', 'getMailRegistryPageUi', 'getMailDemoDetailsUi', 'getMailBodyUi', 'getDemandEvidenceUi', 'getNewsDemoTermsUi',
     'getVikaPlanUi', 'getVikaEditorialUi', 'saveVikaActiveDemoUi', 'getVioTrendsUi',
     'getTradeMailUi', 'syncTradeMailBatch', 'syncTradeMailLast3Days',
-    'installDailySendsayApiTrigger', 'installTradeMailDailyTrigger']);
+    'installDailySendsayApiTrigger', 'installTradeMailDailyTrigger',
+    'getTradeMailRefreshStatusUi']);
   const gate = document.getElementById('authGate');
   const button = document.getElementById('signIn');
   const status = document.getElementById('authStatus');
