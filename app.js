@@ -418,6 +418,8 @@ const REGISTRY_CACHE_KEY='mail-registry-v7';
 const REGISTRY_CACHE_VERSION=7;
 const TRADE_CACHE_KEY_='trade-mail-registry-v1';
 let tradeCacheSavedAt_='';
+let tradeLastServerReadAt_=0;
+const TRADE_CACHE_RECHECK_MS_=10*60*1000;
 let registryCacheTimer=null;
 let newsBodyPreloadTimer=null,newsBodyPreloadPromise=null;
 function scheduleNewsBodyPreload_(){
@@ -2744,44 +2746,57 @@ function tradeApplyData_(result,source){
  tradeData=result;tradeWeeks_();renderTrade();
  const meta=result.meta||{};
  document.getElementById('tradeSyncRecent').disabled=!meta.historyReady;
+ document.getElementById('tradeSyncRecent').textContent='Обновить пропущенные дни';
  document.getElementById('tradeSyncHistory').textContent=meta.syncing
-  ? 'Продолжить загрузку с места остановки' : 'Загрузить историю с 27-й недели';
+  ? 'Незавершённый исторический импорт'
+  : 'Загрузить историю с 27-й недели';
  const newest=String(meta.latestDate||result.items.reduce((max,x)=>String(x.date||'')>max?String(x.date||''):max,''));
- const gapDays=newest?Math.floor((Date.now()-Date.parse(newest+'T12:00:00Z'))/86400000):0;
- tradeStatus_('Период: с 29.06.2026 (неделя 27) · сохранено '+fmt(result.items.length)+
-  ' отправок · последнее обновление Sendsay '+(meta.lastSync?dateRu(meta.lastSync):'не выполнялось')+
-  ' · последняя сохранённая отправка '+(newest||'не указана')+
-  (gapDays>3?' · архив отстаёт от текущей даты, проверьте пропущенные дни':'')+
-  (source==='cache'?' · мгновенно открыт кеш браузера от '+dateRu(tradeCacheSavedAt_)+
-   ' · для последних обновлений нажмите «Перечитать данные»':'')+
-  (!meta.historyReady?' · сначала загрузите полную историю':'')+
-  (meta.syncing?' · импорт не завершён: нажмите «Продолжить загрузку с места остановки»':''));
+ const nowDate=new Date();
+ const lagDays=newest?Math.max(0,Math.floor((nowDate-Date.parse(newest+'T12:00:00Z'))/86400000)):0;
+ const scanned=String(meta.scannedThrough||'');
+ tradeStatus_('Период с 29.06.2026 · сохранено '+fmt(result.items.length)+
+  ' отправок · последнее обращение к Sendsay '+(meta.lastSync?dateRu(meta.lastSync):'не подтверждено')+
+  ' · дата последней отправки '+(newest||'не указана')+
+  (scanned?' · сверено по '+scanned:'')+
+  (lagDays>3?' · отставание '+lagDays+' дн.: нажмите «Обновить пропущенные дни»':'')+
+  (source==='cache'?' · показан локальный кеш от '+dateRu(tradeCacheSavedAt_)+
+   ', проверяю изменения в Google Sheets':'')+
+  (!meta.historyReady?' · сначала нужен полный импорт':'')+
+  (meta.syncing?(meta.historyReady
+   ?' · незавершённый старый staging; рабочее обновление не должно от него зависеть'
+   :' · первоначальный импорт не завершён'):''));
 }
 async function loadTrade(force=false){
  if(tradeLoading)return;
  tradeLoading=true;
- if(!force&&!tradeData)tradeStatus_('Открываю сохранённые торговые письма…');
- else if(force)tradeStatus_('Перечитываю сохранённые письма из Google Sheets, не из Sendsay…');
  try{
   if(!force){
-   if(tradeData){tradeApplyData_(tradeData,'memory');return;}
-   try{
-    const cached=await tradeCacheRead_();
-    if(cached?.result&&Array.isArray(cached.result.items)&&cached.result.items.length){
-     tradeCacheSavedAt_=String(cached.savedAt||'');
-     tradeApplyData_(cached.result,'cache');
-     return;
-    }
-   }catch(_cacheError){/* Unavailable/disabled IndexedDB is not fatal. */}
+   if(tradeData){
+    tradeApplyData_(tradeData,'memory');
+    if(Date.now()-tradeLastServerReadAt_<TRADE_CACHE_RECHECK_MS_)return;
+   }else{
+    try{
+     const cached=await tradeCacheRead_();
+     if(cached?.result&&Array.isArray(cached.result.items)&&cached.result.items.length){
+      tradeCacheSavedAt_=String(cached.savedAt||'');
+      tradeApplyData_(cached.result,'cache');
+      const age=Date.now()-Date.parse(tradeCacheSavedAt_);
+      if(Number.isFinite(age)&&age>=0&&age<TRADE_CACHE_RECHECK_MS_)return;
+     }
+    }catch(_ignored){/* Cached view is optional; the server remains authoritative. */}
+   }
   }
+  tradeStatus_('Проверяю актуальные торговые письма в Google Sheets…');
   const result=await rpc('getTradeMailUi');
+  tradeLastServerReadAt_=Date.now();
   tradeApplyData_(result,'server');
-  // If the browser limits storage, keep showing the received server result.
+  // IndexedDB is a performance cache, not the source of truth.
   tradeCacheWrite_(result).catch(()=>{});
  }catch(e){
   if(tradeData){
    tradeApplyData_(tradeData,'memory');
-   tradeStatus_('Сохранённые письма доступны, но перечитать сервер не удалось: '+String(e&&e.message||e));
+   tradeStatus_('Последний сохранённый снимок показан, но проверить сервер не удалось: '+
+    String(e&&e.message||e)+'. Повторите «Перечитать».');
   }else{
    tradeStatus_('Не удалось прочитать торговые письма: '+String(e&&e.message||e));
   }
@@ -2857,20 +2872,50 @@ async function syncTradeHistory_(){
   finally{tradeSyncing=false;button.disabled=false;}
 }
 async function syncTradeRecent_(){
-  if(tradeSyncing)return;
-  if(!window.analyticsOwnerMode){
-    tradeStatus_('Для синхронизации необходим вход владельца.');
-    if(window.analyticsRequestOwnerLogin)window.analyticsRequestOwnerLogin();
-    return;
+ if(tradeSyncing)return;
+ if(!window.analyticsOwnerMode){
+  tradeStatus_('Для синхронизации нужен вход владельца Google.');
+  if(window.analyticsRequestOwnerLogin)window.analyticsRequestOwnerLogin();
+  return;
+ }
+ tradeSyncing=true;
+ const button=document.getElementById('tradeSyncRecent');
+ button.disabled=true;
+ const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+ const transient=e=>/load failed|failed to fetch|network|timeout|timed out|429|500|502|503|504/i.test(String(e&&e.message||e));
+ try{
+  let complete=false,updated=0,last;
+  // Each server call scans a bounded seven-day window with a two-day overlap.
+  // Already read pages and progress are durable in the main Google Sheet.
+  for(let i=0;i<48;i++){
+   let step;
+   for(let retry=0;retry<4;retry++){
+    try{step=await rpc('syncTradeMailLast3Days');break;}
+    catch(error){
+     if(retry===3||!transient(error))throw error;
+     tradeStatus_('Связь с Google прервалась, проверяю сохранённый прогресс…');
+     await sleep([1800,3500,6500][retry]);
+    }
+   }
+   if(!step||step.ok!==true)throw new Error('Сервер не подтвердил обновление торгового архива.');
+   last=step;
+   updated+=Number(step.changed)||0;
+   tradeStatus_('Догружено до '+String(step.to||'?')+
+     ' · сверено выпусков: '+fmt(updated)+
+     (step.remaining?' · продолжаю пропущенные дни…':' · интервал завершён'));
+   if(!step.remaining){complete=true;break;}
+   await sleep(600);
   }
-  tradeSyncing=true;
-  const button=document.getElementById('tradeSyncRecent');button.disabled=true;
-  try{
-    tradeStatus_('Обновляю три последних календарных дня из Sendsay…');
-    await rpc('syncTradeMailLast3Days');
-    tradeData=null;await loadTrade(true);
-  }catch(e){tradeStatus_('Не удалось обновить торговые письма: '+String(e&&e.message||e));}
-  finally{tradeSyncing=false;button.disabled=false;}
+  if(!complete)throw new Error('Достигнут предел одной операции. Нажмите обновление повторно, чтобы продолжить.');
+  await loadTrade(true);
+  if(last?.pausedHistoricalImport){
+   tradeStatus_('Данные за пропущенные дни обновлены, но старый исторический staging пока не завершён. '+
+    'Основной архив сохранён. Последняя проверка: '+String(last.to||''));
+  }
+ }catch(e){
+  tradeStatus_('Не удалось догрузить торговые письма: '+String(e&&e.message||e)+
+   '. Уже сохранённые выпуски не удалены.');
+ }finally{tradeSyncing=false;button.disabled=false;button.textContent='Обновить пропущенные дни';}
 }
 document.getElementById('tradeReload').onclick=()=>loadTrade(true);
 document.getElementById('tradeSyncHistory').onclick=syncTradeHistory_;
