@@ -2593,6 +2593,11 @@ function prepareTradeMailLayout_(){
  schedule.textContent='Включить ежедневное обновление';
  schedule.title='Настроить ежедневный запуск DEMO и торговых писем без открытия сайта';
  if(actions)actions.appendChild(schedule);
+ const inspect=document.createElement('button');
+ inspect.id='tradeCheckDaily';inspect.type='button';
+ inspect.textContent='Проверить расписание';
+ inspect.title='Проверить триггеры и последнюю фактическую синхронизацию в Apps Script';
+ if(actions)actions.appendChild(inspect);
  filter.classList.add('trade-mail-filters');
  const summary=document.createElement('div');
  summary.id='tradeWeekSummary';summary.className='mail-week-summary';
@@ -2920,6 +2925,27 @@ async function syncTradeRecent_(){
 document.getElementById('tradeReload').onclick=()=>loadTrade(true);
 document.getElementById('tradeSyncHistory').onclick=syncTradeHistory_;
 document.getElementById('tradeSyncRecent').onclick=syncTradeRecent_;
+document.getElementById('tradeCheckDaily').onclick=async()=>{
+ if(!window.analyticsOwnerMode){
+  tradeStatus_('Проверить триггеры может только владелец. Войдите в Google.');
+  if(window.analyticsRequestOwnerLogin)window.analyticsRequestOwnerLogin();
+  return;
+ }
+ const button=document.getElementById('tradeCheckDaily');
+ button.disabled=true;
+ try{
+  const result=await rpc('getTradeMailRefreshStatusUi');
+  if(!result||!result.ok)throw new Error('Сервер не вернул статус расписаний.');
+  tradeStatus_('Расписание Apps Script: торговые '+(result.tradeScheduled?'включено':'НЕ установлено')+
+   ', DEMO '+(result.demoScheduled?'включено':'НЕ установлено')+
+   ' · последний запуск торговых '+(result.lastSync?dateRu(result.lastSync):'не зарегистрирован')+
+   ' · проверен период до '+(result.scannedThrough||'неизвестно')+
+   (result.historicalStagingPending?' · старый staging остался незавершённым':'')+
+   (result.tradeScheduled?'':' · нажмите «Включить ежедневное обновление»'));
+ }catch(e){tradeStatus_('Не удалось проверить расписание Apps Script: '+String(e&&e.message||e)+
+  '. Проверьте обновление серверного TradeEmails.gs и доступ владельца.');}
+ finally{button.disabled=false;}
+};
 document.getElementById('tradeEnableDaily').onclick=async()=>{
  if(!window.analyticsOwnerMode){
   tradeStatus_('Расписание может установить только владелец. Войдите через Google.');
