@@ -13,6 +13,7 @@ const TRADE_MAIL_STAGE_SHEET_ = '_Торговые письма staging';
 const TRADE_MAIL_CURSOR_KEY_ = 'TRADE_MAIL_IMPORT_CURSOR_V1';
 const TRADE_MAIL_LAST_SYNC_KEY_ = 'TRADE_MAIL_LAST_SYNC_V1';
 const TRADE_MAIL_HISTORY_READY_KEY_ = 'TRADE_MAIL_HISTORY_READY_V1';
+const TRADE_MAIL_SCANNED_THROUGH_KEY_ = 'TRADE_MAIL_SCANNED_THROUGH_V1';
 const TRADE_MAIL_HEADERS_ = Object.freeze([
   'Policy ID', 'Направление', 'Issue ID', 'Дата', 'Время',
   'Метки', 'Campaign', 'Тема', 'Отправлено', 'Доставлено',
@@ -171,6 +172,10 @@ function syncTradeMailBatch(firstPass) {
     const props=PropertiesService.getScriptProperties();
     let cursor;
     if (firstPass === true) {
+      // A second first-pass call must not destroy an in-progress staging run.
+      if(props.getProperty(TRADE_MAIL_CURSOR_KEY_)){
+        throw new Error('В staging есть незавершённый импорт. Для продолжения используйте firstPass=false.');
+      }
       const stage=tradeMailSheet_(TRADE_MAIL_STAGE_SHEET_);
       if(stage.getLastRow()>1)
         stage.getRange(2,1,stage.getLastRow()-1,TRADE_MAIL_HEADERS_.length).clearContent();
@@ -205,10 +210,18 @@ function syncTradeMailBatch(firstPass) {
       props.setProperty(TRADE_MAIL_CURSOR_KEY_,JSON.stringify(cursor));
     } else {
       const stage=tradeMailReadRows_(tradeMailSheet_(TRADE_MAIL_STAGE_SHEET_));
+      const main=tradeMailSheet_(TRADE_MAIL_MAIN_SHEET_);
+      const existing=tradeMailReadRows_(main);
       const uniq={};
       stage.forEach(function(row){uniq[String(row[0])+'|'+String(row[2])]=row;});
+      // Preserve everything published by incremental catch-up while a
+      // historical staging run was paused. Staging may be weeks old.
+      existing.forEach(function(row){
+        const key=String(row[0])+'|'+String(row[2]);
+        if(!uniq[key]||tradeMailDate_(row[3])>=cursor.to)uniq[key]=row;
+      });
       const all=Object.keys(uniq).map(function(key){return uniq[key];}).sort(tradeMailSort_);
-      tradeMailWriteRows_(tradeMailSheet_(TRADE_MAIL_MAIN_SHEET_),all);
+      tradeMailWriteRows_(main,all);
       total=all.length;
       props.setProperty(TRADE_MAIL_LAST_SYNC_KEY_,new Date().toISOString());
       props.setProperty(TRADE_MAIL_HISTORY_READY_KEY_,'true');
@@ -260,61 +273,80 @@ function getTradeMailUi() {
       syncing:Boolean(props.getProperty(TRADE_MAIL_CURSOR_KEY_)),
       historyReady:props.getProperty(TRADE_MAIL_HISTORY_READY_KEY_)==='true',
       count:output.length,
-      latestDate:output.reduce(function(max,x){return x.date>max?x.date:max;},'')
+      latestDate:output.reduce(function(max,x){return x.date>max?x.date:max;},''),
+      scannedThrough:props.getProperty(TRADE_MAIL_SCANNED_THROUGH_KEY_)||'',
+      historyImportPaused:Boolean(props.getProperty(TRADE_MAIL_CURSOR_KEY_))
     }
   };
 }
 
-/** Трёхдневное обновление без потери исторических выпусков. */
+/**
+ * Incremental, resumable catch-up. Every call reads at most seven calendar
+ * days (five new days after a two-day overlap). The daily trigger progresses
+ * even if a past full backfill left an unfinished staging sheet.
+ *
+ * Never delete the historical staging sheet. Never delete existing main
+ * records because they were absent from a short API response.
+ */
 function syncTradeMailLast3Days() {
   assertAdmin_();
   const props=PropertiesService.getScriptProperties();
-  if (props.getProperty(TRADE_MAIL_HISTORY_READY_KEY_)!=='true') {
-    throw new Error('Сначала выполните полную загрузку торговых писем с 27-й недели.');
-  }
-  if(props.getProperty(TRADE_MAIL_CURSOR_KEY_)) {
-    throw new Error('Идёт полная синхронизация торговых писем. Дождитесь завершения.');
-  }
+  if(props.getProperty(TRADE_MAIL_HISTORY_READY_KEY_)!=='true')
+    throw new Error('Нет готового основного архива торговых писем. Сначала завершите первичный импорт.');
   const lock=LockService.getScriptLock();
   lock.waitLock(20000);
   try{
-    const to=todayIso_();
+    const today=todayIso_();
     const sheet=tradeMailSheet_(TRADE_MAIL_MAIN_SHEET_);
     const current=tradeMailReadRows_(sheet);
-    // A three-day-only refresh can permanently skip days after a stalled import
-    // (e.g. archive ending on 18 Nov, refresh running on 23 Nov). Catch up.
     const latest=current.reduce(function(max,row){
       const date=tradeMailDate_(row[3]);
       return date>max?date:max;
     },'');
-    if(!latest)throw new Error('В рабочей истории нет дат. Повторный импорт без проверки запрещён.');
-    const gapDays=Math.round((Date.parse(to+'T12:00:00Z')-Date.parse(latest+'T12:00:00Z'))/86400000);
-    if(gapDays>28)throw new Error('В торговой истории пропущено более 28 дней. Нужна пакетная догрузка без потери архива.');
-    const trailing=shiftIsoDate_(to,-2);
-    const overlap=shiftIsoDate_(latest,-2);
-    const from=(overlap<trailing?overlap:trailing)<TRADE_MAIL_FROM_?TRADE_MAIL_FROM_:(overlap<trailing?overlap:trailing);
-    const recent=new Map();
+    if(!latest)throw new Error('В основной таблице отсутствуют даты торговых писем.');
+    const storedCheckpoint=String(props.getProperty(TRADE_MAIL_SCANNED_THROUGH_KEY_)||'');
+    const covered=storedCheckpoint>latest?storedCheckpoint:latest;
+    // Keep an overlap for corrected Sendsay statistics, but cap the batch
+    // duration to avoid the Apps Script execution timeout.
+    const fromCandidate=shiftIsoDate_(covered,-2);
+    const trailing=shiftIsoDate_(today,-2);
+    let from=fromCandidate<trailing?fromCandidate:trailing;
+    if(from<TRADE_MAIL_FROM_)from=TRADE_MAIL_FROM_;
+    let until=shiftIsoDate_(from,6);
+    if(until>today)until=today;
+    if(until<from)throw new Error('Неверные границы интервала обновления: '+from+' / '+until);
+    const incoming=new Map();
     SENDSAY_API.policies.forEach(function(policy){
+      let complete=false;
       for(let skip=0,pageNo=0;pageNo<100;pageNo++){
-        const page=tradeMailApiPage_(policy,from,to,skip);
+        const page=tradeMailApiPage_(policy,from,until,skip);
         page.forEach(function(raw){
           const row=tradeMailRow_(raw,policy.id);
-          if(row)recent.set(String(row[0])+'|'+String(row[2]),row);
+          if(row)incoming.set(String(row[0])+'|'+String(row[2]),row);
         });
-        if(page.length<TRADE_MAIL_PAGE_SIZE_)break;
+        if(page.length<TRADE_MAIL_PAGE_SIZE_){complete=true;break;}
         skip+=page.length;
-        if(pageNo===99)throw new Error('Слишком много выпусков за 3 дня: '+policy.name);
       }
+      if(!complete)throw new Error('Недостаточно страниц Sendsay за период '+from+' — '+until+' для '+policy.name);
     });
-    const retained=current.filter(function(row){return tradeMailDate_(row[3])<from;});
-    recent.forEach(function(row){retained.push(row);});
-    retained.sort(tradeMailSort_);
-    tradeMailWriteRows_(sheet,retained);
-    PropertiesService.getScriptProperties().setProperty(TRADE_MAIL_LAST_SYNC_KEY_,new Date().toISOString());
-    return {ok:true,from:from,to:to,changed:recent.size,total:retained.length,
-      previousLatest:latest,latestDate:retained.reduce(function(max,row){
-        const date=tradeMailDate_(row[3]);return date>max?date:max;
-      },'')};
+    const combined=new Map();
+    current.forEach(function(row){combined.set(String(row[0])+'|'+String(row[2]),row);});
+    incoming.forEach(function(row,key){combined.set(key,row);});
+    const rows=Array.from(combined.values()).sort(tradeMailSort_);
+    // Preserve all rows on zero results and on API errors.
+    tradeMailWriteRows_(sheet,rows);
+    props.setProperty(TRADE_MAIL_SCANNED_THROUGH_KEY_,until);
+    props.setProperty(TRADE_MAIL_LAST_SYNC_KEY_,new Date().toISOString());
+    const latestDate=rows.reduce(function(max,row){
+      const date=tradeMailDate_(row[3]);return date>max?date:max;
+    },'');
+    return {
+      ok:true,from:from,to:until,remaining:until<today,
+      previousLatest:latest,latestDate:latestDate,
+      changed:incoming.size,total:rows.length,
+      scannedThrough:until,
+      pausedHistoricalImport:Boolean(props.getProperty(TRADE_MAIL_CURSOR_KEY_))
+    };
   }finally{lock.releaseLock();}
 }
 
