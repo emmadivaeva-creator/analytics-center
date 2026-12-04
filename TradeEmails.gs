@@ -112,7 +112,7 @@ function tradeMailTime_(value) {
   if (value instanceof Date && !isNaN(value.getTime())) {
     return Utilities.formatDate(value, APP_TIME_ZONE_(), 'HH:mm');
   }
-  const m=String(value||'').match(/(?:^|\\s)(\\d{1,2}):(\\d{2})(?::\\d{2})?/);
+  const m=String(value||'').match(/(?:^|\s)(\d{1,2}):(\d{2})(?::\d{2})?/);
   return m ? ('0'+m[1]).slice(-2)+':'+m[2] : '';
 }
 function tradeMailSort_(a,b) {
