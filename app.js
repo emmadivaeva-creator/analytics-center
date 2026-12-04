@@ -2751,16 +2751,16 @@ function tradeApplyData_(result,source){
   ? 'Незавершённый исторический импорт'
   : 'Загрузить историю с 27-й недели';
  const newest=String(meta.latestDate||result.items.reduce((max,x)=>String(x.date||'')>max?String(x.date||''):max,''));
- const nowDate=new Date();
- const lagDays=newest?Math.max(0,Math.floor((nowDate-Date.parse(newest+'T12:00:00Z'))/86400000)):0;
  const scanned=String(meta.scannedThrough||'');
+ const coverage=scanned>newest?scanned:newest;
+ const lagDays=coverage?Math.max(0,Math.floor((Date.now()-Date.parse(coverage+'T12:00:00Z'))/86400000)):0;
  tradeStatus_('Период с 29.06.2026 · сохранено '+fmt(result.items.length)+
   ' отправок · последнее обращение к Sendsay '+(meta.lastSync?dateRu(meta.lastSync):'не подтверждено')+
   ' · дата последней отправки '+(newest||'не указана')+
   (scanned?' · сверено по '+scanned:'')+
   (lagDays>3?' · отставание '+lagDays+' дн.: нажмите «Обновить пропущенные дни»':'')+
   (source==='cache'?' · показан локальный кеш от '+dateRu(tradeCacheSavedAt_)+
-   ', проверяю изменения в Google Sheets':'')+
+   ' (если он старше 10 мин, запрос к Google Sheets выполняется автоматически)':'')+
   (!meta.historyReady?' · сначала нужен полный импорт':'')+
   (meta.syncing?(meta.historyReady
    ?' · незавершённый старый staging; рабочее обновление не должно от него зависеть'
