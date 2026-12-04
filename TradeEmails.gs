@@ -366,3 +366,23 @@ function installTradeMailDailyTrigger() {
 function dailyTradeMailSync() {
   return syncTradeMailLast3Days();
 }
+
+/** Owner-only lightweight diagnostics; no secrets or recipient data returned. */
+function getTradeMailRefreshStatusUi() {
+  assertAdmin_();
+  const props=PropertiesService.getScriptProperties();
+  const handlers=ScriptApp.getProjectTriggers().map(function(t){
+    return t.getHandlerFunction();
+  });
+  const demoHandler=String(SENDSAY_API.dailyTriggerHandler||'dailySendsaySync');
+  return {
+    ok:true,
+    tradeScheduled:handlers.indexOf('dailyTradeMailSync')>=0,
+    demoScheduled:handlers.indexOf(demoHandler)>=0,
+    lastSync:props.getProperty(TRADE_MAIL_LAST_SYNC_KEY_)||'',
+    scannedThrough:props.getProperty(TRADE_MAIL_SCANNED_THROUGH_KEY_)||'',
+    historyReady:props.getProperty(TRADE_MAIL_HISTORY_READY_KEY_)==='true',
+    historicalStagingPending:Boolean(props.getProperty(TRADE_MAIL_CURSOR_KEY_)),
+    checkedAt:new Date().toISOString()
+  };
+}
