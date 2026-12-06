@@ -1,7 +1,7 @@
 {
   "ok": true,
-  "readAt": "2026-12-05T20:23:33.786Z",
-  "sourceUpdatedAt": "2026-11-30T06:03:58.658Z",
+  "readAt": "2026-12-06T07:23:54.534Z",
+  "sourceUpdatedAt": "2026-12-06T06:01:45.516Z",
   "evidence": [
     {
       "id": "Факт ДЕМО пер|ГЗ Периодика|letter_demo_2026.07.01_letter_demo_goszakaz_gzru_01.07.2026",
@@ -31016,12 +31016,12 @@
           "subject": "Два отчета вручную: вы попали в этот сценарий?",
           "campaign": "letter_demo_goszakaz_GZRU_d_18.09.2026",
           "sendsay": "https://app.sendsay.ru/reports/campaigns/27344786/summary",
-          "delivered": 56673,
-          "uniqueOpened": 1174,
-          "openRate": 2.07,
+          "delivered": 56681,
+          "uniqueOpened": 1327,
+          "openRate": 2.34,
           "clicks": 24,
           "clickRate": 0.04,
-          "ctor": 2.04,
+          "ctor": 1.81,
           "segment": "Дожим демо",
           "productFlow": "ГЗ Периодика · ГЗРУ"
         }
@@ -476220,5 +476220,5 @@
     "demoEvidence": 1242,
     "sendsayRowsScanned": 25729
   },
-  "generatedAt": "2026-12-05T20:23:07.727Z"
+  "generatedAt": "2026-12-06T07:23:33.080Z"
 }
