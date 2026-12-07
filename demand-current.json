@@ -1,7 +1,7 @@
 {
   "ok": true,
-  "readAt": "2026-12-06T20:25:17.291Z",
-  "sourceUpdatedAt": "2026-12-06T06:01:45.516Z",
+  "readAt": "2026-12-07T07:58:05.406Z",
+  "sourceUpdatedAt": "2026-12-07T06:01:51.338Z",
   "evidence": [
     {
       "id": "Факт ДЕМО пер|ГЗ Периодика|letter_demo_2026.07.01_letter_demo_goszakaz_gzru_01.07.2026",
@@ -476218,7 +476218,7 @@
     "unmatchedFacts": 1097,
     "triggerEvidence": 1037,
     "demoEvidence": 1242,
-    "sendsayRowsScanned": 25729
+    "sendsayRowsScanned": 25744
   },
-  "generatedAt": "2026-12-06T20:24:53.990Z"
+  "generatedAt": "2026-12-07T07:57:36.606Z"
 }
